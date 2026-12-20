@@ -1,0 +1,73 @@
+# wallpaper-rust
+
+Aplikasi wallpaper desktop native Windows 11 yang ringan, berjalan senyap di background melalui system tray, dan memprioritaskan **resolusi asli file**, **akurasi warna**, serta **kelancaran frame rate** di atas ukuran biner.
+
+Dibangun langsung di atas **Win32 + Direct3D 11 / DXGI + Media Foundation** menggunakan Rust (`windows` crate), tanpa WebView2, Chromium, `wry`, atau `tao`.
+
+## Fitur Utama
+
+### 1. Pipeline Video Native (Media Foundation + Direct3D 11)
+- Mendukung `.mp4`, `.mov`, `.m4v`, `.wmv`, `.mkv`, `.webm`, dan `.avi`.
+- **Zero silent downscaling**: resolusi decode diikat ke resolusi penuh file (`MF_MT_FRAME_SIZE`) dan menghormati metadata `MF_MT_MINIMUM_DISPLAY_APERTURE` / `MF_MT_GEOMETRIC_APERTURE`, `MF_MT_PIXEL_ASPECT_RATIO`, dan `MF_MT_VIDEO_ROTATION`.
+- **Hardware D3D11 Zero-Copy (`NV12` / `P010` 10-bit)** melalui `IMFDXGIDeviceManager` + `ID3D11Multithread`, dengan fallback otomatis ke CPU planar full-resolution jika decoder hardware tidak tersedia.
+- **Konversi YUV → RGB akurat** dalam satu pass pixel shader HLSL (`BT.601`, `BT.709`, `BT.2020`, `SMPTE 240M`) serta penanganan nominal range `Limited (16–235)` vs `Full (0–255)`.
+- **Sampling tajam**:
+  - **Tajam (Bicubic Catmull-Rom)** sebagai filter default.
+  - **Standar (Bilinear)** sebagai opsi ringan.
+  - **Exact 1:1 pixel-for-pixel** saat resolusi sumber sama persis dengan output fisik tanpa rotasi/PAR non-1:1.
+- **Frame pacing presisi** berbasis PTS (`QueryPerformanceCounter` + high-resolution waitable timer) dan seamless loop.
+- **Audio opsional (Mute by default)** melalui WASAPI shared mode terisolasi yang berhenti seketika saat pause/mute.
+
+### 2. Wallpaper Gambar Statis & Shader HLSL
+- **Gambar Statis** (`.png`, `.jpg`, `.jpeg`, `.bmp`, `.webp`): dimuat ke tekstur GPU resolusi penuh; mode 1:1 memakai `Load()` bit-exact, mode scaling non-1:1 memakai konversi linear-light (`_SRGB` + Catmull-Rom Bicubic / mipmap anisotropic saat downscale < 0.5x). Render bersifat **event-driven murni** (0% CPU saat idle).
+- **Shader HLSL** (`.hlsl`): dikompilasi saat runtime via `D3DCompile` (`ps_5_0`), mendukung `iTime`, `iResolution`, dan `iMouse`, dilengkapi shader bawaan `assets/default.hlsl` yang di-embed ke dalam biner.
+
+### 3. Desktop Embedding & Smart Auto-Pause
+- Mendukung Windows 10/11 klasik (`WorkerW` sibling di atas `Progman`) maupun **Windows 11 24H2+** (`WorkerW` child di dalam `Progman`) setelah mengirim pesan `0x052C`, tanpa menutupi atau memblokir ikon desktop.
+- **Per-Monitor DPI Aware V2** (`SetProcessDpiAwarenessContext`) dengan swap chain `DXGI_SWAP_EFFECT_FLIP_DISCARD` berukuran piksel fisik penuh dan responsif terhadap `WM_DISPLAYCHANGE` / `WM_DPICHANGED`.
+- **Smart Auto-Pause**: jeda otomatis saat layar terkunci (`WTSRegisterSessionNotification`), aplikasi fullscreen/D3D eksklusif (`SHQueryUserNotificationState`), atau jendela foreground menutupi >= 90% monitor (mengabaikan shell desktop seperti `Progman`, `WorkerW`, `Shell_TrayWnd`), dan langsung resume saat desktop kembali terlihat.
+
+## Kontrol System Tray
+
+Klik kanan ikon **wallpaper-rust** di system tray:
+- Baris status live (mis. `Playing | 3840x2160 @ 60 fps → Output 2560x1440`)
+- **Pause / Resume**
+- **Pilih Wallpaper...** (membuka dialog file native Windows)
+- **Mode Scale**: `Fill (Crop)`, `Fit (Letterbox)`, `Center (1:1 Native)`, `Stretch`
+- **Scaling Filter**: `Tajam (Bicubic)`, `Standar (Bilinear)`
+- **Target FPS**: `Native (Ikut Video)`, `30 FPS`, `60 FPS`, `120 FPS`
+- **Mute Audio Video** (aktif/muted secara default)
+- **Auto-start Windows** (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
+- **Reload Wallpaper / Shader**
+- **Buka Folder Wallpaper** (`%USERPROFILE%\Pictures\wallpaper-rust`)
+- **Buka Log** (`%LOCALAPPDATA%\wallpaper-rust\app.log`)
+- **Exit**
+
+## Lokasi Konfigurasi & Log
+
+- Konfigurasi: `%APPDATA%\wallpaper-rust\config.json`
+- Folder wallpaper default: `%USERPROFILE%\Pictures\wallpaper-rust`
+- Log aplikasi: `%LOCALAPPDATA%\wallpaper-rust\app.log` (auto-rotasi ke `app.log.old` bila melebihi 2 MB)
+
+## Build & Uji
+
+Pastikan toolchain Rust (`msvc`) sudah terpasang, lalu jalankan dari folder `wallpaper-rust`:
+
+```powershell
+cargo check
+cargo test
+cargo clippy --all-targets
+cargo build --release
+```
+
+Biner release berada di `target\release\wallpaper-rust.exe`.
+
+### Flag Diagnostik CLI
+
+Flag berikut menulis hasil diagnosa langsung ke `app.log` lalu keluar (tidak menyalakan daemon):
+
+```powershell
+.\target\release\wallpaper-rust.exe --self-check
+.\target\release\wallpaper-rust.exe --dump-desktop-tree
+.\target\release\wallpaper-rust.exe --probe-video "C:\path\ke\video.mp4"
+```
