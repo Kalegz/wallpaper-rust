@@ -25,7 +25,14 @@ Dibangun langsung di atas **Win32 + Direct3D 11 / DXGI + Media Foundation** meng
 ### 3. Desktop Embedding & Smart Auto-Pause
 - Mendukung Windows 10/11 klasik (`WorkerW` sibling di atas `Progman`) maupun **Windows 11 24H2+** (`WorkerW` child di dalam `Progman`) setelah mengirim pesan `0x052C`, tanpa menutupi atau memblokir ikon desktop.
 - **Per-Monitor DPI Aware V2** (`SetProcessDpiAwarenessContext`) dengan swap chain `DXGI_SWAP_EFFECT_FLIP_DISCARD` berukuran piksel fisik penuh dan responsif terhadap `WM_DISPLAYCHANGE` / `WM_DPICHANGED`.
-- **Smart Auto-Pause**: jeda otomatis saat layar terkunci (`WTSRegisterSessionNotification`), aplikasi fullscreen/D3D eksklusif (`SHQueryUserNotificationState`), atau jendela foreground menutupi >= 90% monitor (mengabaikan shell desktop seperti `Progman`, `WorkerW`, `Shell_TrayWnd`), dan langsung resume saat desktop kembali terlihat.
+- **Smart Auto-Pause**: jeda otomatis saat layar terkunci (`WTSRegisterSessionNotification`), aplikasi fullscreen/D3D eksklusif (`SHQueryUserNotificationState`), atau jendela foreground menutupi >= 90% monitor (mengabaikan shell desktop seperti `Progman`, `WorkerW`, `Shell_TrayWnd`, menu `#32768`, dan flyout XAML taskbar), dan langsung resume saat desktop kembali terlihat.
+
+### 4. Taskbar Style (TranslucentTB-style, Tanpa Injeksi DLL)
+- Gaya taskbar **Default (Bawaan Windows)**, **Clear**, **Blur**, dan **Acrylic** diterapkan murni dari luar proses melalui `SetWindowCompositionAttribute` (`WCA_ACCENT_POLICY = 19`) yang di-load dinamis dari `user32.dll`, ke `Shell_TrayWnd` dan semua `Shell_SecondaryTrayWnd` (multi-monitor).
+- **Tanpa injeksi DLL, tanpa hooking ke `explorer.exe`, tanpa `InitializeXamlDiagnosticsEx`.**
+- Atribut diterapkan ulang secara ringan (event `TaskbarCreated`, `WM_SETTINGCHANGE`, `WM_THEMECHANGED`, `WM_DISPLAYCHANGE`, serta timer 800 ms) hanya saat mode bukan Default; timer berhenti total saat mode Default. Saat Exit, taskbar dikembalikan ke `ACCENT_DISABLED`.
+- Status registry `HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency` dicatat ke `app.log` untuk diagnosis.
+- **Catatan Windows 11 24H2+**: layer XAML taskbar (`Windows.UI.Composition.DesktopWindowContentBridge` / `BackgroundFill`) dapat menahan efek **Clear** sehingga taskbar tetap tampak solid tanpa modul ExplorerTAP. Mode **Blur** dan **Acrylic** umumnya tetap bekerja melalui accent policy, dengan syarat *Settings > Personalization > Colors > Transparency effects* aktif.
 
 ## Kontrol System Tray
 
@@ -36,6 +43,7 @@ Klik kanan ikon **wallpaper-rust** di system tray:
 - **Mode Scale**: `Fill (Crop)`, `Fit (Letterbox)`, `Center (1:1 Native)`, `Stretch`
 - **Scaling Filter**: `Tajam (Bicubic)`, `Standar (Bilinear)`
 - **Target FPS**: `Native (Ikut Video)`, `30 FPS`, `60 FPS`, `120 FPS`
+- **Taskbar Style**: `Default (Bawaan Windows)`, `Clear`, `Blur`, `Acrylic` (checkmark pada mode aktif; langsung diterapkan dan disimpan ke `config.json`)
 - **Mute Audio Video** (aktif/muted secara default)
 - **Auto-start Windows** (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`)
 - **Reload Wallpaper / Shader**
@@ -69,5 +77,8 @@ Flag berikut menulis hasil diagnosa langsung ke `app.log` lalu keluar (tidak men
 ```powershell
 .\target\release\wallpaper-rust.exe --self-check
 .\target\release\wallpaper-rust.exe --dump-desktop-tree
+.\target\release\wallpaper-rust.exe --dump-taskbar
 .\target\release\wallpaper-rust.exe --probe-video "C:\path\ke\video.mp4"
 ```
+
+`--dump-taskbar` mencatat ke `app.log` semua `Shell_TrayWnd` / `Shell_SecondaryTrayWnd`, child class di dalamnya (mis. `Windows.UI.Composition.DesktopWindowContentBridge`, `TrayNotifyWnd`), rect, hasil `GetProcAddress("SetWindowCompositionAttribute")`, dan nilai registry `EnableTransparency`.

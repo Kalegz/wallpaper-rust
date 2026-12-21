@@ -176,6 +176,8 @@ fn is_ignored_shell_class(class_name: &str) -> bool {
             | "Shell_SecondaryTrayWnd"
             | "NotifyIconOverflowWindow"
             | "TopLevelWindowForOverflowXamlIsland"
+            | "XamlExplorerHostIslandWindow"
+            | "#32768"
             | "TaskListThumbnailWnd"
             | "Shell_InputSwitchTopLevelWindow"
     )
@@ -311,6 +313,9 @@ mod tests {
         assert!(is_ignored_shell_class("WorkerW"));
         assert!(is_ignored_shell_class("Shell_TrayWnd"));
         assert!(is_ignored_shell_class("Shell_SecondaryTrayWnd"));
+        // Menu klik kanan taskbar (#32768) dan flyout XAML taskbar bukan penutup fullscreen.
+        assert!(is_ignored_shell_class("#32768"));
+        assert!(is_ignored_shell_class("XamlExplorerHostIslandWindow"));
         assert!(!is_ignored_shell_class("Chrome_WidgetWin_1"));
     }
 }

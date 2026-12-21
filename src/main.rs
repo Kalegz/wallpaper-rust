@@ -6,6 +6,7 @@ mod desktop;
 mod logging;
 mod pause;
 mod renderer;
+mod taskbar;
 mod tray;
 
 use crate::config::{AppConfig, FpsMode, ScaleMode, ScalingFilter};
@@ -13,6 +14,7 @@ use crate::desktop::DesktopLayout;
 use crate::pause::PauseController;
 use crate::renderer::Renderer;
 use crate::renderer::video_backend::{log_video_probe_report, probe_video_metadata};
+use crate::taskbar::TaskbarMode;
 use crate::tray::{TrayCommand, TrayIcon, WM_TRAY_CALLBACK, pick_wallpaper_file, shell_open_path};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -37,18 +39,22 @@ use windows::Win32::UI::WindowsAndMessaging::{
     QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER,
     SetWindowLongPtrW, SetWindowPos, SetTimer, ShowWindow, TranslateMessage, WM_CONTEXTMENU,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST,
-    WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_CHILD,
-    WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    WM_PAINT, WM_QUIT, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_CHILD, WS_DISABLED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::w;
 
 const AUTO_PAUSE_TIMER_ID: usize = 1;
 const AUTO_PAUSE_INTERVAL_MS: u32 = 1200;
+const TASKBAR_REFRESH_TIMER_ID: usize = 2;
+const TASKBAR_REFRESH_INTERVAL_MS: u32 = 800;
 
 #[derive(Debug, Clone)]
 enum AppEvent {
     TrayRightClick,
     TaskbarCreated,
+    TaskbarReapply,
     DisplayChanged,
     WtsSessionChange(u32),
     AutoPauseTick,
@@ -143,6 +149,10 @@ fn handle_cli(args: &[String]) -> ExitCode {
         }
         "--dump-desktop-tree" => {
             desktop::dump_desktop_tree_to_log();
+            ExitCode::SUCCESS
+        }
+        "--dump-taskbar" => {
+            taskbar::dump_taskbar_to_log();
             ExitCode::SUCCESS
         }
         "--probe-video" => {
@@ -294,6 +304,10 @@ fn run_app() -> Result<(), String> {
     .map_err(|e| format!("CreateWaitableTimerExW gagal: {e}"))?;
     let _timer_guard = HandleGuard(wait_timer);
 
+    // Inisialisasi gaya taskbar (hanya menerapkan bila mode bukan Default).
+    taskbar::apply_mode(cfg.taskbar_mode);
+    let mut taskbar_timer_active = false;
+
     let mut running = true;
     let mut was_paused = pause_ctrl.is_paused();
 
@@ -321,6 +335,14 @@ fn run_app() -> Result<(), String> {
                 AppEvent::TaskbarCreated => {
                     log_info!("Explorer TaskbarCreated terdeteksi, memasang ulang tray icon.");
                     tray.add();
+                    if cfg.taskbar_mode != TaskbarMode::Default {
+                        taskbar::apply_mode(cfg.taskbar_mode);
+                    }
+                }
+                AppEvent::TaskbarReapply => {
+                    if cfg.taskbar_mode != TaskbarMode::Default {
+                        taskbar::apply_mode(cfg.taskbar_mode);
+                    }
                 }
                 AppEvent::PaintWallpaper => {
                     renderer.request_redraw();
@@ -358,6 +380,9 @@ fn run_app() -> Result<(), String> {
                         cfg.scale_mode,
                         cfg.scaling_filter,
                     );
+                    if cfg.taskbar_mode != TaskbarMode::Default {
+                        taskbar::apply_mode(cfg.taskbar_mode);
+                    }
                 }
                 AppEvent::TrayRightClick => {
                     let status_header = renderer.status_text(pause_ctrl.state(), cfg.fps_mode);
@@ -381,6 +406,25 @@ fn run_app() -> Result<(), String> {
                 }
             }
         }
+
+        // Timer re-apply ringan hanya aktif saat gaya taskbar bukan Default (0 overhead saat Default).
+        let want_taskbar_timer = cfg.taskbar_mode != TaskbarMode::Default;
+        if want_taskbar_timer != taskbar_timer_active {
+            unsafe {
+                if want_taskbar_timer {
+                    let _ = SetTimer(
+                        Some(tray_hwnd),
+                        TASKBAR_REFRESH_TIMER_ID,
+                        TASKBAR_REFRESH_INTERVAL_MS,
+                        None,
+                    );
+                } else {
+                    let _ = KillTimer(Some(tray_hwnd), TASKBAR_REFRESH_TIMER_ID);
+                }
+            }
+            taskbar_timer_active = want_taskbar_timer;
+        }
+
         if !running {
             break;
         }
@@ -456,6 +500,11 @@ fn run_app() -> Result<(), String> {
     // Cleanup rapi sebelum keluar
     unsafe {
         let _ = KillTimer(Some(tray_hwnd), AUTO_PAUSE_TIMER_ID);
+        let _ = KillTimer(Some(tray_hwnd), TASKBAR_REFRESH_TIMER_ID);
+    }
+    if cfg.taskbar_mode != TaskbarMode::Default {
+        taskbar::restore_default();
+        log_info!("Gaya taskbar dikembalikan ke Default (ACCENT_DISABLED).");
     }
     pause::unregister_session_notifications(tray_hwnd);
     drop(tray);
@@ -496,6 +545,10 @@ fn handle_tray_command(
         TrayCommand::Fps30 => update_fps(FpsMode::Fps30, cfg),
         TrayCommand::Fps60 => update_fps(FpsMode::Fps60, cfg),
         TrayCommand::Fps120 => update_fps(FpsMode::Fps120, cfg),
+        TrayCommand::TaskbarDefault => update_taskbar_mode(TaskbarMode::Default, cfg),
+        TrayCommand::TaskbarClear => update_taskbar_mode(TaskbarMode::Clear, cfg),
+        TrayCommand::TaskbarBlur => update_taskbar_mode(TaskbarMode::Blur, cfg),
+        TrayCommand::TaskbarAcrylic => update_taskbar_mode(TaskbarMode::Acrylic, cfg),
         TrayCommand::ToggleMute => {
             cfg.muted = !cfg.muted;
             renderer.set_muted(cfg.muted);
@@ -579,6 +632,12 @@ fn update_filter(filter: ScalingFilter, cfg: &mut AppConfig, renderer: &mut Rend
 fn update_fps(fps: FpsMode, cfg: &mut AppConfig) {
     cfg.fps_mode = fps;
     let _ = config::save_config(cfg);
+}
+
+fn update_taskbar_mode(mode: TaskbarMode, cfg: &mut AppConfig) {
+    cfg.taskbar_mode = mode;
+    let _ = config::save_config(cfg);
+    taskbar::apply_mode(mode);
 }
 
 fn register_window_classes(hinstance: HINSTANCE) -> Result<(), String> {
@@ -665,6 +724,10 @@ unsafe extern "system" fn controller_wndproc(
             unsafe { push_event(hwnd, AppEvent::DisplayChanged) };
             LRESULT(0)
         }
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            unsafe { push_event(hwnd, AppEvent::TaskbarReapply) };
+            LRESULT(0)
+        }
         WM_WTSSESSION_CHANGE => {
             unsafe { push_event(hwnd, AppEvent::WtsSessionChange(wparam.0 as u32)) };
             LRESULT(0)
@@ -672,6 +735,8 @@ unsafe extern "system" fn controller_wndproc(
         WM_TIMER => {
             if wparam.0 == AUTO_PAUSE_TIMER_ID {
                 unsafe { push_event(hwnd, AppEvent::AutoPauseTick) };
+            } else if wparam.0 == TASKBAR_REFRESH_TIMER_ID {
+                unsafe { push_event(hwnd, AppEvent::TaskbarReapply) };
             }
             LRESULT(0)
         }

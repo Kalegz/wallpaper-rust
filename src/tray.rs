@@ -1,4 +1,5 @@
 use crate::config::{AppConfig, FpsMode, ScaleMode, ScalingFilter};
+use crate::taskbar::TaskbarMode;
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -40,6 +41,10 @@ pub enum TrayCommand {
     Fps30 = 1031,
     Fps60 = 1032,
     Fps120 = 1033,
+    TaskbarDefault = 1060,
+    TaskbarClear = 1061,
+    TaskbarBlur = 1062,
+    TaskbarAcrylic = 1063,
     ToggleMute = 1040,
     ToggleAutostart = 1041,
     Reload = 1050,
@@ -63,6 +68,10 @@ impl TrayCommand {
             1031 => Some(Self::Fps30),
             1032 => Some(Self::Fps60),
             1033 => Some(Self::Fps120),
+            1060 => Some(Self::TaskbarDefault),
+            1061 => Some(Self::TaskbarClear),
+            1062 => Some(Self::TaskbarBlur),
+            1063 => Some(Self::TaskbarAcrylic),
             1040 => Some(Self::ToggleMute),
             1041 => Some(Self::ToggleAutostart),
             1050 => Some(Self::Reload),
@@ -217,6 +226,35 @@ impl TrayIcon {
                     FpsMode::Fps120.label_id(),
                 );
                 append_str(menu, MF_POPUP, fps_sub.0 as usize, "Target FPS");
+            }
+
+            // Submenu Taskbar Style (translucency tanpa injeksi DLL)
+            if let Ok(taskbar_sub) = CreatePopupMenu() {
+                append_checked(
+                    taskbar_sub,
+                    cfg.taskbar_mode == TaskbarMode::Default,
+                    TrayCommand::TaskbarDefault as usize,
+                    TaskbarMode::Default.label_id(),
+                );
+                append_checked(
+                    taskbar_sub,
+                    cfg.taskbar_mode == TaskbarMode::Clear,
+                    TrayCommand::TaskbarClear as usize,
+                    TaskbarMode::Clear.label_id(),
+                );
+                append_checked(
+                    taskbar_sub,
+                    cfg.taskbar_mode == TaskbarMode::Blur,
+                    TrayCommand::TaskbarBlur as usize,
+                    TaskbarMode::Blur.label_id(),
+                );
+                append_checked(
+                    taskbar_sub,
+                    cfg.taskbar_mode == TaskbarMode::Acrylic,
+                    TrayCommand::TaskbarAcrylic as usize,
+                    TaskbarMode::Acrylic.label_id(),
+                );
+                append_str(menu, MF_POPUP, taskbar_sub.0 as usize, "Taskbar Style");
             }
 
             append_checked(

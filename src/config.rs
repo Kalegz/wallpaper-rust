@@ -1,3 +1,4 @@
+use crate::taskbar::TaskbarMode;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,8 @@ pub struct AppConfig {
     pub fps_mode: FpsMode,
     pub muted: bool,
     pub auto_pause: bool,
+    #[serde(default)]
+    pub taskbar_mode: TaskbarMode,
 }
 
 impl Default for AppConfig {
@@ -101,6 +104,7 @@ impl Default for AppConfig {
             fps_mode: FpsMode::Native,
             muted: true,
             auto_pause: true,
+            taskbar_mode: TaskbarMode::Default,
         }
     }
 }
@@ -220,6 +224,7 @@ mod tests {
         assert_eq!(cfg.fps_mode, FpsMode::Native);
         assert!(cfg.muted);
         assert!(cfg.auto_pause);
+        assert_eq!(cfg.taskbar_mode, TaskbarMode::Default);
     }
 
     #[test]
@@ -232,10 +237,48 @@ mod tests {
             fps_mode: FpsMode::Fps60,
             muted: false,
             auto_pause: true,
+            taskbar_mode: TaskbarMode::Acrylic,
         };
         let json = cfg.to_json_pretty().expect("serialize");
         let parsed = AppConfig::from_json_str(&json).expect("deserialize");
         assert_eq!(parsed, cfg);
+    }
+
+    #[test]
+    fn taskbar_mode_parsing_and_serialization() {
+        let cases = [
+            (TaskbarMode::Default, "\"default\""),
+            (TaskbarMode::Clear, "\"clear\""),
+            (TaskbarMode::Blur, "\"blur\""),
+            (TaskbarMode::Acrylic, "\"acrylic\""),
+        ];
+        for (mode, expected_json) in cases {
+            let serialized = serde_json::to_string(&mode).expect("serialize taskbar mode");
+            assert_eq!(serialized, expected_json);
+            let parsed: TaskbarMode =
+                serde_json::from_str(&serialized).expect("deserialize taskbar mode");
+            assert_eq!(parsed, mode);
+        }
+    }
+
+    #[test]
+    fn legacy_config_without_taskbar_mode_defaults_to_default() {
+        let raw = r#"{
+            "kind": "image",
+            "path": "C:\\Pictures\\wallpaper.png",
+            "scale_mode": "fit",
+            "scaling_filter": "bilinear",
+            "fps_mode": "fps30",
+            "muted": false,
+            "auto_pause": true
+        }"#;
+        let cfg = AppConfig::from_json_str(raw).expect("parse legacy config");
+        assert_eq!(cfg.kind, WallpaperKind::Image);
+        assert_eq!(cfg.scale_mode, ScaleMode::Fit);
+        assert_eq!(cfg.scaling_filter, ScalingFilter::Bilinear);
+        assert_eq!(cfg.fps_mode, FpsMode::Fps30);
+        assert!(!cfg.muted);
+        assert_eq!(cfg.taskbar_mode, TaskbarMode::Default);
     }
 
     #[test]
@@ -247,6 +290,7 @@ mod tests {
         assert_eq!(cfg.scaling_filter, ScalingFilter::Bicubic);
         assert_eq!(cfg.fps_mode, FpsMode::Fps120);
         assert!(cfg.muted);
+        assert_eq!(cfg.taskbar_mode, TaskbarMode::Default);
     }
 
     #[test]
