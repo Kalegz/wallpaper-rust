@@ -15,7 +15,8 @@ Dibangun langsung di atas **Win32 + Direct3D 11 / DXGI + Media Foundation** meng
   - **Tajam (Bicubic Catmull-Rom)** sebagai filter default.
   - **Standar (Bilinear)** sebagai opsi ringan.
   - **Exact 1:1 pixel-for-pixel** saat resolusi sumber sama persis dengan output fisik tanpa rotasi/PAR non-1:1.
-- **Frame pacing presisi** berbasis PTS (`QueryPerformanceCounter` + high-resolution waitable timer) dan seamless loop.
+- **Frame pacing presisi** berbasis PTS (`QueryPerformanceCounter` + high-resolution waitable timer) dan seamless loop; anchor PTS di-reset mulus saat resume dari auto-pause (tanpa fast-forward maupun frame hitam).
+- **Dedicated render thread**: D3D11 device, swap chain, decode video, dan audio berjalan di thread terpisah dari UI/Message loop, sehingga `TrackPopupMenu` (klik kanan tray) maupun dialog `GetOpenFileNameW` tidak pernah memblokir render/decode. Komunikasi via channel + auto-reset wake event, status live via `Arc<RwLock<_>>`, error via `PostMessageW`, dan `join()` bersih saat Exit.
 - **Audio opsional (Mute by default)** melalui WASAPI shared mode terisolasi yang berhenti seketika saat pause/mute.
 
 ### 2. Wallpaper Gambar Statis & Shader HLSL
@@ -26,6 +27,7 @@ Dibangun langsung di atas **Win32 + Direct3D 11 / DXGI + Media Foundation** meng
 - Mendukung Windows 10/11 klasik (`WorkerW` sibling di atas `Progman`) maupun **Windows 11 24H2+** (`WorkerW` child di dalam `Progman`) setelah mengirim pesan `0x052C`, tanpa menutupi atau memblokir ikon desktop.
 - **Per-Monitor DPI Aware V2** (`SetProcessDpiAwarenessContext`) dengan swap chain `DXGI_SWAP_EFFECT_FLIP_DISCARD` berukuran piksel fisik penuh dan responsif terhadap `WM_DISPLAYCHANGE` / `WM_DPICHANGED`.
 - **Smart Auto-Pause**: jeda otomatis saat layar terkunci (`WTSRegisterSessionNotification`), aplikasi fullscreen/D3D eksklusif (`SHQueryUserNotificationState`), atau jendela foreground menutupi >= 90% monitor (mengabaikan shell desktop seperti `Progman`, `WorkerW`, `Shell_TrayWnd`, menu `#32768`, dan flyout XAML taskbar), dan langsung resume saat desktop kembali terlihat.
+- **Resume instan berbasis `SetWinEventHook`** (`WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS`) untuk `EVENT_SYSTEM_FOREGROUND`, `MOVESIZEEND`, `MINIMIZESTART`/`MINIMIZEEND`, `EVENT_OBJECT_CLOAKED`/`UNCLOAKED`, dan `LOCATIONCHANGE` (dibatasi ke foreground window top-level). **Resume 0 ms** terjadi pada `EVENT_SYSTEM_MINIMIZESTART` (HWND yang sedang di-minimize diabaikan sementara dalam kalkulasi covered rect), sedangkan **pause diberi debounce 300 ms** agar Alt+Tab cepat tidak memicu stutter. Timer fallback 3 detik hanya menjadi jaring pengaman; setiap transisi mencatat `trigger=` ke `app.log`.
 
 ### 4. Taskbar Style (TranslucentTB-style, Tanpa Injeksi DLL)
 - Gaya taskbar **Default (Bawaan Windows)**, **Clear**, **Blur**, dan **Acrylic** diterapkan murni dari luar proses melalui `SetWindowCompositionAttribute` (`WCA_ACCENT_POLICY = 19`) yang di-load dinamis dari `user32.dll`, ke `Shell_TrayWnd` dan semua `Shell_SecondaryTrayWnd` (multi-monitor).

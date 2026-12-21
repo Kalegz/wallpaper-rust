@@ -1080,9 +1080,13 @@ impl VideoBackend {
         unsafe {
             let _ = QueryPerformanceCounter(&mut now);
         }
+        // Reset anchor waktu PTS ke QPC sekarang agar frame berikutnya tidak fast-forward
+        // dan frame terakhir tetap dipertahankan di swap chain (tanpa frame hitam).
         self.playback_origin_qpc = now;
         self.first_sample_pts_100ns = None;
+        self.last_presented_qpc = now;
         self.next_due_qpc = now;
+        crate::log_info!("Video on_resume: anchor PTS di-reset tanpa fast-forward.");
     }
 
     pub fn on_pause(&mut self) {
