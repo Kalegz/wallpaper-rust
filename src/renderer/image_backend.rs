@@ -94,7 +94,7 @@ float4 PSMain(VSOut input) : SV_Target
     else if (filterMode == 1u)
     {{
         // Linear-light Catmull-Rom Bicubic -> encode sRGB presisi tinggi
-        float4 lin = sample_catmull_rom(texColor, sampLinear, input.uv, texSize, uvClamp);
+        float4 lin = sample_catmull_rom_rgba(texColor, sampLinear, input.uv, texSize, uvClamp);
         return float4(linear_to_srgb(lin.rgb), 1.0);
     }}
     else if (filterMode == 3u)
@@ -135,6 +135,15 @@ pub struct ImageBackend {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
     cbuffer: ID3D11Buffer,
+}
+
+/// Kompilasi seluruh shader image (VS + PS) tanpa memerlukan tekstur atau file gambar.
+/// Dipakai oleh `--self-check` untuk mencegah regresi error kompilasi HLSL.
+pub fn compile_shaders_for_self_check() -> Result<(), String> {
+    let _ = compile_hlsl(IMAGE_VS_HLSL, "image_vs.hlsl", s!("VSMain"), s!("vs_5_0"))?;
+    let ps_src = build_image_ps_hlsl();
+    let _ = compile_hlsl(&ps_src, "image_ps.hlsl", s!("PSMain"), s!("ps_5_0"))?;
+    Ok(())
 }
 
 impl ImageBackend {
@@ -383,5 +392,17 @@ impl ImageBackend {
             // Lepas SRV agar resource state tetap bersih
             context.PSSetShaderResources(0, Some(&[None]));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_ps_uses_explicit_catmull_rom_rgba() {
+        let src = build_image_ps_hlsl();
+        assert!(src.contains("sample_catmull_rom_rgba("));
+        assert!(!src.contains("sample_catmull_rom("));
     }
 }

@@ -584,6 +584,14 @@ pub fn run_self_check(cfg: &AppConfig) -> Result<(), String> {
     let _ = ShaderBackend::new_default(&device)?;
     crate::log_info!("Shader bawaan (assets/default.hlsl) berhasil dikompilasi (ps_5_0)");
 
+    // Uji kompilasi shader gambar statis (VS + PS)
+    image_backend::compile_shaders_for_self_check()?;
+    crate::log_info!("Shader gambar (image_vs.hlsl & image_ps.hlsl) berhasil dikompilasi (vs_5_0/ps_5_0)");
+
+    // Uji kompilasi shader video (VS + PS, termasuk Catmull-Rom/Bilinear/NV12/P010)
+    video_backend::compile_shaders_for_self_check()?;
+    crate::log_info!("Shader video (video_vs.hlsl & video_ps.hlsl) berhasil dikompilasi (vs_5_0/ps_5_0)");
+
     // Uji Media Foundation startup
     let _mf = MfGuard::startup()?;
     crate::log_info!("Media Foundation MFStartup OK");

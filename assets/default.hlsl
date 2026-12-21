@@ -78,7 +78,7 @@ float4 PSMain(VSOut input) : SV_Target
 
     float3 col = lerp(colBase, colMid, saturate(f * 1.35));
     col = lerp(col, colAccent, saturate(pow(length(q), 1.6) * 0.85));
-    col = lerp(col, colWarm, saturate(pow(r.y, 2.2) * 0.65));
+    col = lerp(col, colWarm, saturate(pow(saturate(r.y), 2.2) * 0.65));
 
     // Subtle crisp light ridge
     float ridge = smoothstep(0.58, 0.92, f);

@@ -186,15 +186,52 @@ pub fn compile_hlsl(
         )
     };
 
+    let err_text = err.as_ref().and_then(|b| unsafe {
+        let len = b.GetBufferSize();
+        if len == 0 {
+            return None;
+        }
+        let slice = std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, len);
+        let text = String::from_utf8_lossy(slice).trim().to_string();
+        if text.is_empty() { None } else { Some(text) }
+    });
+
     if let Err(e) = res {
-        let msg = err
-            .map(|b| unsafe {
-                let slice = std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize());
-                String::from_utf8_lossy(slice).trim().to_string()
-            })
-            .unwrap_or_else(|| e.to_string());
+        let msg = err_text.unwrap_or_else(|| e.to_string());
         return Err(format!("Kompilasi HLSL ({source_name}) gagal: {msg}"));
     }
 
+    if let Some(warnings) = err_text {
+        crate::log_warn!("Kompilasi HLSL ({source_name}) selesai dengan warning: {warnings}");
+    }
+
     code.ok_or_else(|| format!("D3DCompile ({source_name}) mengembalikan blob kosong"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::{image_backend, video_backend};
+
+    #[test]
+    fn all_runtime_shaders_compile_with_d3dcompiler() {
+        compile_hlsl(
+            DEFAULT_SHADER_SOURCE,
+            "default.hlsl",
+            s!("PSMain"),
+            s!("ps_5_0"),
+        )
+        .expect("shader bawaan harus terkompilasi");
+        compile_hlsl(
+            FULLSCREEN_VS_HLSL,
+            "fullscreen_vs.hlsl",
+            s!("VSMain"),
+            s!("vs_5_0"),
+        )
+        .expect("fullscreen vertex shader harus terkompilasi");
+        image_backend::compile_shaders_for_self_check()
+            .expect("shader gambar (VS + PS) harus terkompilasi");
+        video_backend::compile_shaders_for_self_check()
+            .expect("shader video (VS + PS, Bicubic + Bilinear) harus terkompilasi");
+    }
 }

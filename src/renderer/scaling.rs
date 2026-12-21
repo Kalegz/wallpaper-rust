@@ -236,7 +236,69 @@ float4 cubic_weights(float x)
     return float4(w0, w1, w2, w3);
 }
 
-float4 sample_catmull_rom(Texture2D tex, SamplerState samp, float2 uv, float2 texSize, float4 uvClamp)
+float sample_catmull_rom_r(Texture2D<float> tex, SamplerState samp, float2 uv, float2 texSize, float4 uvClamp)
+{
+    float2 samplePos = uv * texSize - 0.5;
+    float2 f = frac(samplePos);
+    float2 baseTexel = floor(samplePos);
+
+    float4 wx = cubic_weights(f.x);
+    float4 wy = cubic_weights(f.y);
+
+    float2 invSize = 1.0 / texSize;
+    float accum = 0.0;
+
+    [unroll]
+    for (int j = -1; j <= 2; ++j)
+    {
+        float yWeight = (j == -1) ? wy.x : ((j == 0) ? wy.y : ((j == 1) ? wy.z : wy.w));
+        float accum_row = 0.0;
+
+        [unroll]
+        for (int i = -1; i <= 2; ++i)
+        {
+            float xWeight = (i == -1) ? wx.x : ((i == 0) ? wx.y : ((i == 1) ? wx.z : wx.w));
+            float2 coord = (baseTexel + float2(i, j) + 0.5) * invSize;
+            coord = clamp(coord, uvClamp.xy, uvClamp.zw);
+            accum_row += tex.SampleLevel(samp, coord, 0).r * xWeight;
+        }
+        accum += accum_row * yWeight;
+    }
+    return accum;
+}
+
+float2 sample_catmull_rom_rg(Texture2D<float2> tex, SamplerState samp, float2 uv, float2 texSize, float4 uvClamp)
+{
+    float2 samplePos = uv * texSize - 0.5;
+    float2 f = frac(samplePos);
+    float2 baseTexel = floor(samplePos);
+
+    float4 wx = cubic_weights(f.x);
+    float4 wy = cubic_weights(f.y);
+
+    float2 invSize = 1.0 / texSize;
+    float2 accum = float2(0.0, 0.0);
+
+    [unroll]
+    for (int j = -1; j <= 2; ++j)
+    {
+        float yWeight = (j == -1) ? wy.x : ((j == 0) ? wy.y : ((j == 1) ? wy.z : wy.w));
+        float2 accum_row = float2(0.0, 0.0);
+
+        [unroll]
+        for (int i = -1; i <= 2; ++i)
+        {
+            float xWeight = (i == -1) ? wx.x : ((i == 0) ? wx.y : ((i == 1) ? wx.z : wx.w));
+            float2 coord = (baseTexel + float2(i, j) + 0.5) * invSize;
+            coord = clamp(coord, uvClamp.xy, uvClamp.zw);
+            accum_row += tex.SampleLevel(samp, coord, 0).rg * xWeight;
+        }
+        accum += accum_row * yWeight;
+    }
+    return accum;
+}
+
+float4 sample_catmull_rom_rgba(Texture2D<float4> tex, SamplerState samp, float2 uv, float2 texSize, float4 uvClamp)
 {
     float2 samplePos = uv * texSize - 0.5;
     float2 f = frac(samplePos);
@@ -252,7 +314,7 @@ float4 sample_catmull_rom(Texture2D tex, SamplerState samp, float2 uv, float2 te
     for (int j = -1; j <= 2; ++j)
     {
         float yWeight = (j == -1) ? wy.x : ((j == 0) ? wy.y : ((j == 1) ? wy.z : wy.w));
-        float4 row = float4(0.0, 0.0, 0.0, 0.0);
+        float4 accum_row = float4(0.0, 0.0, 0.0, 0.0);
 
         [unroll]
         for (int i = -1; i <= 2; ++i)
@@ -260,9 +322,9 @@ float4 sample_catmull_rom(Texture2D tex, SamplerState samp, float2 uv, float2 te
             float xWeight = (i == -1) ? wx.x : ((i == 0) ? wx.y : ((i == 1) ? wx.z : wx.w));
             float2 coord = (baseTexel + float2(i, j) + 0.5) * invSize;
             coord = clamp(coord, uvClamp.xy, uvClamp.zw);
-            row += tex.SampleLevel(samp, coord, 0) * xWeight;
+            accum_row += tex.SampleLevel(samp, coord, 0) * xWeight;
         }
-        accum += row * yWeight;
+        accum += accum_row * yWeight;
     }
     return accum;
 }
@@ -359,5 +421,15 @@ mod tests {
         assert_eq!(parse_rational_fps(60, 0), None);
         assert_eq!(parse_aspect_ratio(0, 1), (1, 1));
         assert_eq!(format_duration_100ns(655_000_000), "01:05.500");
+    }
+
+    #[test]
+    fn hlsl_helpers_are_explicitly_typed() {
+        // Regresi: helper generik `sample_catmull_rom(Texture2D, ...)` memicu
+        // error X3017 saat dipanggil dengan `Texture2D<float>` / `Texture2D<float2>`.
+        assert!(HLSL_BICUBIC_HELPERS.contains("float sample_catmull_rom_r(Texture2D<float> tex,"));
+        assert!(HLSL_BICUBIC_HELPERS.contains("float2 sample_catmull_rom_rg(Texture2D<float2> tex,"));
+        assert!(HLSL_BICUBIC_HELPERS.contains("float4 sample_catmull_rom_rgba(Texture2D<float4> tex,"));
+        assert!(!HLSL_BICUBIC_HELPERS.contains("float4 sample_catmull_rom("));
     }
 }

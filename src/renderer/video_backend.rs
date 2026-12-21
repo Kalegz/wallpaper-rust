@@ -121,20 +121,24 @@ float4 PSMain(VSOut input) : SV_Target
 
     if (filterMode == 0u)
     {{
-        // 1:1 Native luma tanpa interpolasi blur, chroma bilinear halus
-        int2 yp = clamp(int2(floor(input.uv * texSizes.xy)), int2(0, 0), int2(texSizes.xy) - 1);
+        // 1:1 Native luma tanpa interpolasi blur, chroma bilinear halus.
+        // Batasi indeks piksel ke aperture aktif (bukan seluruh coded buffer)
+        // supaya padding macroblock (mis. 1920x1088 -> 1920x1080) tidak bocor.
+        int2 yMin = int2(round(uvClamp.xy * texSizes.xy - 0.5));
+        int2 yMax = int2(round(uvClamp.zw * texSizes.xy - 0.5));
+        int2 yp = clamp(int2(floor(input.uv * texSizes.xy)), yMin, yMax);
         ySample = texY.Load(int3(yp, 0));
         uvSample = texUV.SampleLevel(sampLinear, clamp(input.uv, uvClampChroma.xy, uvClampChroma.zw), 0).xy;
     }}
     else if (filterMode == 1u)
     {{
         // Tajam: Bicubic Catmull-Rom pada Y dan UV dengan aperture clamp
-        ySample = sample_catmull_rom(texY, sampLinear, input.uv, texSizes.xy, uvClamp).x;
-        uvSample = sample_catmull_rom(texUV, sampLinear, input.uv, texSizes.zw, uvClampChroma).xy;
+        ySample = sample_catmull_rom_r(texY, sampLinear, input.uv, texSizes.xy, uvClamp);
+        uvSample = sample_catmull_rom_rg(texUV, sampLinear, input.uv, texSizes.zw, uvClampChroma);
     }}
     else
     {{
-        // Standar: Bilinear
+        // Standar: Bilinear (filterMode == 2 atau fallback aman)
         ySample = texY.SampleLevel(sampLinear, clamp(input.uv, uvClamp.xy, uvClamp.zw), 0).x;
         uvSample = texUV.SampleLevel(sampLinear, clamp(input.uv, uvClampChroma.xy, uvClampChroma.zw), 0).xy;
     }}
@@ -298,6 +302,15 @@ pub struct VideoMetadata {
     pub duration_100ns: i64,
     pub has_audio: bool,
     pub hw_d3d11_decode: bool,
+}
+
+/// Kompilasi seluruh shader video (VS + PS) tanpa memerlukan file video atau Media Foundation.
+/// Dipakai oleh `--self-check` untuk mencegah regresi error kompilasi HLSL.
+pub fn compile_shaders_for_self_check() -> Result<(), String> {
+    let _ = compile_hlsl(VIDEO_VS_HLSL, "video_vs.hlsl", s!("VSMain"), s!("vs_5_0"))?;
+    let ps_src = build_video_ps_hlsl();
+    let _ = compile_hlsl(&ps_src, "video_ps.hlsl", s!("PSMain"), s!("ps_5_0"))?;
+    Ok(())
 }
 
 pub struct MfGuard;
@@ -1770,4 +1783,22 @@ fn upload_planes_to_textures(
     unsafe { context.Unmap(uv_tex, 0) };
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_ps_uses_explicit_catmull_rom_helpers() {
+        let src = build_video_ps_hlsl();
+        // Regresi: helper generik `sample_catmull_rom(Texture2D, ...)` memicu
+        // error X3017 saat dipanggil dengan `Texture2D<float>` / `Texture2D<float2>`.
+        assert!(src.contains("sample_catmull_rom_r("));
+        assert!(src.contains("sample_catmull_rom_rg("));
+        assert!(!src.contains("sample_catmull_rom("));
+        // Jalur 1:1 harus membatasi indeks ke aperture aktif (padding macroblock).
+        assert!(src.contains("int2 yMin = int2(round(uvClamp.xy * texSizes.xy - 0.5));"));
+        assert!(src.contains("int2 yMax = int2(round(uvClamp.zw * texSizes.xy - 0.5));"));
+    }
 }
